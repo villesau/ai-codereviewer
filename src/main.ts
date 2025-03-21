@@ -5,9 +5,13 @@ import { Octokit } from "@octokit/rest";
 import parseDiff, { Chunk, File } from "parse-diff";
 import minimatch from "minimatch";
 
-const GITHUB_TOKEN: string = core.getInput("GITHUB_TOKEN");
-const OPENAI_API_KEY: string = core.getInput("OPENAI_API_KEY");
-const OPENAI_API_MODEL: string = core.getInput("OPENAI_API_MODEL");
+const GITHUB_TOKEN: string = core.getInput("GITHUB_TOKEN", { required: true });
+const OPENAI_API_KEY: string = core.getInput("OPENAI_API_KEY", { required: true });
+const OPENAI_API_MODEL: string = core.getInput("OPENAI_API_MODEL", { required: true });
+const CUSTOM_RULES: string[] = core.getInput("custom_rules")
+  .split(",")
+  .map((rule: string) => rule.trim())
+  .filter((rule: string) => rule !== "");
 
 const octokit = new Octokit({ auth: GITHUB_TOKEN });
 
@@ -79,13 +83,22 @@ async function analyzeCode(
 }
 
 function createPrompt(file: File, chunk: Chunk, prDetails: PRDetails): string {
-  return `Your task is to review pull requests. Instructions:
+  let promptInstructions = `Your task is to review pull requests. Instructions:
 - Provide the response in following JSON format:  {"reviews": [{"lineNumber":  <line_number>, "reviewComment": "<review comment>"}]}
 - Do not give positive comments or compliments.
 - Provide comments and suggestions ONLY if there is something to improve, otherwise "reviews" should be an empty array.
 - Write the comment in GitHub Markdown format.
 - Use the given description only for the overall context and only comment the code.
-- IMPORTANT: NEVER suggest adding comments to the code.
+- IMPORTANT: NEVER suggest adding comments to the code.`;
+
+  if (CUSTOM_RULES.length > 0) {
+    promptInstructions += "\n\nAdditional custom rules:";
+    CUSTOM_RULES.forEach((rule: string) => {
+      promptInstructions += `\n- ${rule}`;
+    });
+  }
+
+  return `${promptInstructions}
 
 Review the following code diff in the file "${
     file.to
@@ -158,10 +171,28 @@ function createComment(
     if (!file.to) {
       return [];
     }
+    
+    // Convert AI provided line number to a number
+    const lineNumber = Number(aiResponse.lineNumber);
+    
+    // Check if the line number is actually in the diff
+    const isLineInDiff = chunk.changes.some(change => 
+      // For new lines (addition)
+      (change.type === 'add' && change.ln === lineNumber) || 
+      // For context and deleted lines
+      (change.ln2 === lineNumber)
+    );
+    
+    // Only return comments for lines that are in the diff
+    if (!isLineInDiff) {
+      console.log(`Skipping comment for ${file.to}:${lineNumber} as it's not part of the diff`);
+      return [];
+    }
+    
     return {
       body: aiResponse.reviewComment,
       path: file.to,
-      line: Number(aiResponse.lineNumber),
+      line: lineNumber,
     };
   });
 }
