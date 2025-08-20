@@ -17,7 +17,8 @@
     "minimatch": "^7.4.2",
     "openai": "^4.20.1",
     "parse-diff": "^0.11.1",
-    "ts-node": "^10.9.1"
+    "ts-node": "^10.9.1",
+    "zod": "^4.0.17"
   },
   "devDependencies": {
     "@types/node": "^18.15.5",

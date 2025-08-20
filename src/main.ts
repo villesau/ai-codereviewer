@@ -2,14 +2,26 @@ import { readFileSync } from "fs";
 import { existsSync } from "fs";
 import * as core from "@actions/core";
 import OpenAI from "openai";
+import { zodTextFormat } from "openai/helpers/zod";
 import { Octokit } from "@octokit/rest";
 import parseDiff, { Chunk, File } from "parse-diff";
 import minimatch from "minimatch";
+import { z } from "zod";
 
 const GITHUB_TOKEN: string = core.getInput("GITHUB_TOKEN");
 const OPENAI_API_KEY: string = core.getInput("OPENAI_API_KEY");
 const OPENAI_API_MODEL: string = core.getInput("OPENAI_API_MODEL");
 const SYSTEM_PROMPT_PATH: string = core.getInput("system_prompt_path");
+
+// Zod schema for review response
+const ReviewComment = z.object({
+  lineNumber: z.number(),
+  reviewComment: z.string(),
+});
+
+const ReviewResponse = z.object({
+  reviews: z.array(ReviewComment),
+});
 
 const octokit = new Octokit({ auth: GITHUB_TOKEN });
 
@@ -89,7 +101,7 @@ async function analyzeCode(
       const prompt = createPrompt(file, chunk, prDetails);
       const aiResponse = await getAIResponse(prompt);
       if (aiResponse) {
-        const newComments = createComment(file, chunk, aiResponse);
+        const newComments = createComment(file, aiResponse);
         if (newComments) {
           comments.push(...newComments);
         }
@@ -104,12 +116,12 @@ function createPrompt(file: File, chunk: Chunk, prDetails: PRDetails): string {
   const additionalInstructions = systemPrompt ? `\n\nAdditional instructions from repository:\n${systemPrompt}\n` : "";
 
   return `Your task is to review pull requests. Instructions:
-- Provide the response in following JSON format:  {"reviews": [{"lineNumber":  <line_number>, "reviewComment": "<review comment>"}]}
 - Do not give positive comments or compliments.
-- Provide comments and suggestions ONLY if there is something to improve, otherwise "reviews" should be an empty array.
+- Provide comments and suggestions ONLY if there is something to improve, otherwise provide an empty reviews array.
 - Write the comment in GitHub Markdown format.
 - Use the given description only for the overall context and only comment the code.
-- IMPORTANT: NEVER suggest adding comments to the code.${additionalInstructions}
+- IMPORTANT: NEVER suggest adding comments to the code.
+- For each review comment, specify the line number and the review comment.${additionalInstructions}
 
 Review the following code diff in the file "${
     file.to
@@ -135,35 +147,40 @@ ${chunk.changes
 }
 
 async function getAIResponse(prompt: string): Promise<Array<{
-  lineNumber: string;
+  lineNumber: number;
   reviewComment: string;
 }> | null> {
-  const queryConfig = {
-    model: OPENAI_API_MODEL,
-    temperature: 0.2,
-    max_tokens: 700,
-    top_p: 1,
-    frequency_penalty: 0,
-    presence_penalty: 0,
-  };
-
   try {
-    const response = await openai.chat.completions.create({
-      ...queryConfig,
-      // return JSON if the model supports it:
-      ...(OPENAI_API_MODEL === "gpt-4-1106-preview"
-        ? { response_format: { type: "json_object" } }
-        : {}),
-      messages: [
+    const response = await openai.responses.parse({
+      model: OPENAI_API_MODEL,
+      input: [
         {
           role: "system",
           content: prompt,
         },
       ],
+      text: {
+        format: zodTextFormat(ReviewResponse, "review_response"),
+      },
+      temperature: 0.2,
+      max_output_tokens: 700,
+      top_p: 1,
+      frequency_penalty: 0,
+      presence_penalty: 0,
     });
 
-    const res = response.choices[0].message?.content?.trim() || "{}";
-    return JSON.parse(res).reviews;
+    if (response.status === "incomplete") {
+      console.error("Response incomplete:", response.incomplete_details?.reason);
+      return null;
+    }
+
+    if (response.status === "failed") {
+      console.error("Response failed:", response.error);
+      return null;
+    }
+
+    const parsedResponse = response.output_parsed;
+    return parsedResponse?.reviews || [];
   } catch (error) {
     console.error("Error:", error);
     return null;
@@ -172,9 +189,8 @@ async function getAIResponse(prompt: string): Promise<Array<{
 
 function createComment(
   file: File,
-  chunk: Chunk,
   aiResponses: Array<{
-    lineNumber: string;
+    lineNumber: number;
     reviewComment: string;
   }>
 ): Array<{ body: string; path: string; line: number }> {
@@ -185,7 +201,7 @@ function createComment(
     return {
       body: aiResponse.reviewComment,
       path: file.to,
-      line: Number(aiResponse.lineNumber),
+      line: aiResponse.lineNumber,
     };
   });
 }
