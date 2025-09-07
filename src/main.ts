@@ -203,7 +203,7 @@ async function main() {
   } else if (eventData.action === "synchronize") {
     const newBaseSha = eventData.before;
     const newHeadSha = eventData.after;
-
+  
     const response = await octokit.repos.compareCommits({
       headers: {
         accept: "application/vnd.github.v3.diff",
@@ -213,7 +213,7 @@ async function main() {
       base: newBaseSha,
       head: newHeadSha,
     });
-
+  
     diff = String(response.data);
   } else {
     console.log("Unsupported event:", process.env.GITHUB_EVENT_NAME);
