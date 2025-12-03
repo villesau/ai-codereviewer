@@ -20,4 +20,4 @@ runs:
   main: "dist/index.js"
 branding:
   icon: "aperture"
-  color: "green"
+  color: "yellow"
