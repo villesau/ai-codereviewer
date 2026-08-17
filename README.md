@@ -29,7 +29,9 @@ on:
     types:
       - opened
       - synchronize
-permissions: write-all
+permissions:
+  contents: read
+  pull-requests: write
 jobs:
   review:
     runs-on: ubuntu-latest

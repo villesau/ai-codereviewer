@@ -4,7 +4,9 @@ on:
     types:
       - opened
       - synchronize
-permissions: write-all
+permissions:
+  contents: read
+  pull-requests: write
 jobs:
   code_review:
     runs-on: ubuntu-latest
